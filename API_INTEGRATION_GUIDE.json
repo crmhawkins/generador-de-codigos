@@ -1,0 +1,321 @@
+{
+  "api_information": {
+    "base_url": "http://tu-dominio.com/api",
+    "version": "1.0",
+    "autenticacion": {
+      "tipo": "ninguna",
+      "nota": "Actualmente la API no requiere autenticación. Se recomienda implementar tokens API antes de producción.",
+      "headers_requeridos": {
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      }
+    }
+  },
+  "endpoints_reservas": {
+    "crear_reserva": {
+      "metodo": "POST",
+      "endpoint": "/api/bookings",
+      "descripcion": "Crea una nueva reserva y genera un PIN automáticamente",
+      "body_requerido": {
+        "guest_name": {
+          "tipo": "string",
+          "requerido": true,
+          "descripcion": "Nombre del huésped"
+        },
+        "building_name": {
+          "tipo": "string",
+          "requerido": true,
+          "descripcion": "Nombre del edificio (debe coincidir exactamente o parcialmente con el nombre en la base de datos)"
+        },
+        "apartment_name": {
+          "tipo": "string",
+          "requerido": true,
+          "descripcion": "Número o nombre del apartamento (ej: '1A', '101')"
+        },
+        "check_in": {
+          "tipo": "date",
+          "formato": "Y-m-d",
+          "requerido": true,
+          "descripcion": "Fecha de check-in. Si no se especifica early_check_in=true, se establecerá automáticamente a las 15:00"
+        },
+        "check_out": {
+          "tipo": "date",
+          "formato": "Y-m-d",
+          "requerido": true,
+          "descripcion": "Fecha de check-out. Debe ser posterior a check_in. Si no se especifica late_check_out=true, se establecerá automáticamente a las 11:00"
+        },
+        "early_check_in": {
+          "tipo": "boolean",
+          "requerido": false,
+          "default": false,
+          "descripcion": "Si es true, usa la hora exacta proporcionada en check_in. Si es false, establece automáticamente las 15:00"
+        },
+        "late_check_out": {
+          "tipo": "boolean",
+          "requerido": false,
+          "default": false,
+          "descripcion": "Si es true, usa la hora exacta proporcionada en check_out. Si es false, establece automáticamente las 11:00"
+        }
+      },
+      "ejemplo_peticion": {
+        "guest_name": "Paco",
+        "building_name": "Hawkins Suites",
+        "apartment_name": "1A",
+        "check_in": "2026-02-08",
+        "check_out": "2026-02-09",
+        "early_check_in": false,
+        "late_check_out": false
+      },
+      "ejemplo_respuesta_exitosa": {
+        "success": true,
+        "booking_id": 1,
+        "pin": "1234567",
+        "valid_from": "2026-02-08 15:00:00",
+        "valid_to": "2026-02-09 11:00:00",
+        "instructions": "Tu código de acceso es 1234567. Válido desde 08/02 15:00 hasta 09/02 11:00."
+      },
+      "codigos_respuesta": {
+        "201": "Reserva creada exitosamente",
+        "404": "Cerradura no encontrada para el edificio/apartamento especificado",
+        "422": "Error de validación (fechas incorrectas, campos faltantes)",
+        "500": "Error del servidor o de la API de Tuya"
+      }
+    },
+    "actualizar_reserva": {
+      "metodo": "PUT",
+      "endpoint": "/api/bookings/{id}",
+      "descripcion": "Actualiza las fechas de una reserva existente",
+      "parametros_url": {
+        "id": {
+          "tipo": "integer",
+          "requerido": true,
+          "descripcion": "ID de la reserva"
+        }
+      },
+      "body_opcional": {
+        "check_in": {
+          "tipo": "date",
+          "formato": "Y-m-d",
+          "requerido": false,
+          "descripcion": "Nueva fecha de check-in"
+        },
+        "check_out": {
+          "tipo": "date",
+          "formato": "Y-m-d",
+          "requerido": false,
+          "descripcion": "Nueva fecha de check-out (debe ser posterior a check_in)"
+        },
+        "early_check_in": {
+          "tipo": "boolean",
+          "requerido": false,
+          "descripcion": "Si es true, usa la hora exacta proporcionada"
+        },
+        "late_check_out": {
+          "tipo": "boolean",
+          "requerido": false,
+          "descripcion": "Si es true, usa la hora exacta proporcionada"
+        }
+      },
+      "ejemplo_peticion": {
+        "check_out": "2026-02-10",
+        "late_check_out": true
+      },
+      "ejemplo_respuesta": {
+        "success": true,
+        "message": "Booking updated and synced with Tuya."
+      },
+      "nota_importante": "Al actualizar una reserva, el sistema elimina el PIN anterior en Tuya y crea uno nuevo con las nuevas fechas. El PIN numérico se mantiene igual si es válido (7 dígitos), o se regenera si es necesario."
+    },
+    "eliminar_reserva": {
+      "metodo": "DELETE",
+      "endpoint": "/api/bookings/{id}",
+      "descripcion": "Elimina una reserva y revoca el PIN asociado en Tuya",
+      "parametros_url": {
+        "id": {
+          "tipo": "integer",
+          "requerido": true,
+          "descripcion": "ID de la reserva"
+        }
+      },
+      "ejemplo_peticion": "DELETE /api/bookings/1",
+      "ejemplo_respuesta": {
+        "success": true,
+        "message": "Booking deleted successfully."
+      }
+    }
+  },
+  "generacion_pin": {
+    "metodo": "aleatorio",
+    "algoritmo": "mt_rand(0, 9999999) con padding a 7 dígitos",
+    "longitud": 7,
+    "formato": "numérico",
+    "rango": "0000000 - 9999999",
+    "codigo_php": "str_pad(mt_rand(0, 9999999), 7, '0', STR_PAD_LEFT)",
+    "nota_importante": "El PIN se genera automáticamente al crear una reserva. Se devuelve UNA SOLA VEZ en la respuesta de creación. La plataforma externa DEBE guardarlo para compartirlo con el huésped, ya que no se puede recuperar después.",
+    "requisito_tuya": "Los Smart Locks X7 requieren exactamente 7 dígitos"
+  },
+  "estructura_datos_reserva": {
+    "campos": {
+      "id": {
+        "tipo": "integer",
+        "descripcion": "ID único de la reserva en la base de datos",
+        "generado_por": "sistema"
+      },
+      "lock_id": {
+        "tipo": "integer",
+        "descripcion": "ID de la cerradura asociada",
+        "generado_por": "sistema (se resuelve automáticamente desde building_name y apartment_name)"
+      },
+      "device_id": {
+        "tipo": "string",
+        "descripcion": "ID del dispositivo Tuya (se obtiene de la relación con la cerradura)",
+        "ejemplo": "bf6520bfd42e18f4d8n9to"
+      },
+      "building_name": {
+        "tipo": "string",
+        "descripcion": "Nombre del edificio",
+        "ejemplo": "Hawkins Suites"
+      },
+      "apartment_name": {
+        "tipo": "string",
+        "descripcion": "Número o nombre del apartamento",
+        "ejemplo": "1A"
+      },
+      "guest_name": {
+        "tipo": "string",
+        "descripcion": "Nombre del huésped",
+        "requerido_en_creacion": true
+      },
+      "pin": {
+        "tipo": "string",
+        "descripcion": "Código PIN de 7 dígitos para acceder a la cerradura",
+        "longitud": 7,
+        "formato": "numérico",
+        "generado_por": "sistema automáticamente",
+        "solo_disponible_en": "respuesta de creación (POST /api/bookings)"
+      },
+      "tuya_password_id": {
+        "tipo": "string",
+        "descripcion": "ID del PIN en la plataforma Tuya (para actualizaciones/eliminaciones)",
+        "generado_por": "sistema (API de Tuya)"
+      },
+      "check_in": {
+        "tipo": "datetime",
+        "formato": "Y-m-d H:i:s",
+        "descripcion": "Fecha y hora de inicio de validez del PIN",
+        "hora_por_defecto": "15:00:00 (si early_check_in=false)"
+      },
+      "check_out": {
+        "tipo": "datetime",
+        "formato": "Y-m-d H:i:s",
+        "descripcion": "Fecha y hora de expiración del PIN",
+        "hora_por_defecto": "11:00:00 (si late_check_out=false)"
+      },
+      "status": {
+        "tipo": "string",
+        "valores_posibles": ["active", "cancelled"],
+        "default": "active",
+        "descripcion": "Estado de la reserva"
+      },
+      "is_active": {
+        "tipo": "boolean",
+        "descripcion": "Indica si la reserva está activa actualmente (status='active' y check_out > ahora)",
+        "calculado": true
+      },
+      "is_future": {
+        "tipo": "boolean",
+        "descripcion": "Indica si la reserva es futura (status='active' y check_in > ahora)",
+        "calculado": true
+      },
+      "created_at": {
+        "tipo": "datetime",
+        "formato": "Y-m-d H:i:s",
+        "descripcion": "Fecha de creación del registro",
+        "generado_por": "sistema"
+      },
+      "updated_at": {
+        "tipo": "datetime",
+        "formato": "Y-m-d H:i:s",
+        "descripcion": "Fecha de última actualización",
+        "generado_por": "sistema"
+      }
+    }
+  },
+  "flujo_integracion": {
+    "escenario_1_crear_reserva": {
+      "paso_1": "La plataforma externa envía POST /api/bookings con los datos de la reserva",
+      "paso_2": "El sistema resuelve el edificio y apartamento para encontrar la cerradura",
+      "paso_3": "El sistema genera un PIN aleatorio de 7 dígitos",
+      "paso_4": "El sistema crea el PIN temporal en Tuya con las fechas especificadas",
+      "paso_5": "El sistema guarda la reserva en la base de datos",
+      "paso_6": "El sistema devuelve el PIN y los detalles de la reserva",
+      "paso_7": "La plataforma externa DEBE guardar el PIN para compartirlo con el huésped"
+    },
+    "escenario_3_actualizar_reserva": {
+      "paso_1": "La plataforma externa envía PUT /api/bookings/{id} con las nuevas fechas",
+      "paso_2": "El sistema elimina el PIN anterior en Tuya",
+      "paso_3": "El sistema crea un nuevo PIN en Tuya con las nuevas fechas (mismo PIN numérico si es válido)",
+      "paso_4": "El sistema actualiza la reserva en la base de datos"
+    },
+    "escenario_4_cancelar_reserva": {
+      "paso_1": "La plataforma externa envía DELETE /api/bookings/{id}",
+      "paso_2": "El sistema elimina el PIN en Tuya",
+      "paso_3": "El sistema elimina la reserva de la base de datos"
+    }
+  },
+  "ejemplos_codigo": {
+    "php_guzzle": {
+      "crear_reserva": "<?php\nuse GuzzleHttp\\Client;\n\n$client = new Client(['base_uri' => 'http://tu-dominio.com']);\n\n$response = $client->post('/api/bookings', [\n    'json' => [\n        'guest_name' => 'Paco',\n        'building_name' => 'Hawkins Suites',\n        'apartment_name' => '1A',\n        'check_in' => '2026-02-08',\n        'check_out' => '2026-02-09'\n    ]\n]);\n\n$data = json_decode($response->getBody(), true);\n$pin = $data['pin']; // IMPORTANTE: Guardar este PIN\n$bookingId = $data['booking_id'];"
+    },
+    "javascript_fetch": {
+      "crear_reserva": "const response = await fetch('http://tu-dominio.com/api/bookings', {\n    method: 'POST',\n    headers: {\n        'Content-Type': 'application/json',\n    },\n    body: JSON.stringify({\n        guest_name: 'Paco',\n        building_name: 'Hawkins Suites',\n        apartment_name: '1A',\n        check_in: '2026-02-08',\n        check_out: '2026-02-09'\n    })\n});\n\nconst data = await response.json();\nconst pin = data.pin; // IMPORTANTE: Guardar este PIN\nconst bookingId = data.booking_id;"
+    },
+    "python_requests": {
+      "crear_reserva": "import requests\n\nresponse = requests.post(\n    'http://tu-dominio.com/api/bookings',\n    json={\n        'guest_name': 'Paco',\n        'building_name': 'Hawkins Suites',\n        'apartment_name': '1A',\n        'check_in': '2026-02-08',\n        'check_out': '2026-02-09'\n    }\n)\n\ndata = response.json()\npin = data['pin']  # IMPORTANTE: Guardar este PIN\nbooking_id = data['booking_id']"
+    }
+  },
+  "errores_comunes": {
+    "404_lock_not_found": {
+      "mensaje": "Lock not found for specified Building/Apartment",
+      "causa": "El nombre del edificio o apartamento no coincide con los registros en la base de datos",
+      "solucion": "Verificar que los nombres coincidan exactamente o usar búsqueda parcial para building_name"
+    },
+    "422_validation_error": {
+      "mensaje": "Error de validación",
+      "causas_comunes": [
+        "check_out debe ser posterior a check_in",
+        "Campos requeridos faltantes (guest_name, building_name, apartment_name, check_in, check_out)"
+      ],
+      "solucion": "Revisar que todos los campos requeridos estén presentes y que las fechas sean válidas"
+    },
+    "500_tuya_error": {
+      "mensaje": "Failed to create booking",
+      "causa": "Error al comunicarse con la API de Tuya o al crear el PIN",
+      "solucion": "Verificar logs del servidor para más detalles. Puede ser un problema temporal de conectividad con Tuya"
+    }
+  },
+  "notas_importantes": {
+    "pin_secreto": "El PIN solo se devuelve UNA VEZ al crear la reserva. No se puede recuperar después mediante GET. La plataforma externa DEBE guardarlo.",
+    "horas_por_defecto": "Si no se especifica early_check_in=true, el check-in se establece automáticamente a las 15:00. Si no se especifica late_check_out=true, el check-out se establece a las 11:00.",
+    "sincronizacion_tuya": "Las actualizaciones y eliminaciones de reservas también se sincronizan con Tuya. Si falla la sincronización con Tuya, la operación local puede completarse pero con una advertencia.",
+    "formato_fechas": "Las fechas en las peticiones pueden enviarse como 'Y-m-d' (ej: '2026-02-08'). El sistema las convertirá automáticamente a datetime con las horas por defecto si es necesario.",
+    "resolucion_cerradura": "El sistema busca la cerradura usando: 1) Nombre exacto del edificio, 2) Búsqueda parcial si no encuentra exacto, 3) Número exacto del apartamento. Si no encuentra, devuelve error 404."
+  },
+  "endpoints_adicionales_utiles": {
+    "estado_cerradura": {
+      "metodo": "GET",
+      "endpoint": "/api/locks/{id}/status",
+      "descripcion": "Obtiene el estado de una cerradura (batería, online, etc.)"
+    },
+    "logs_apertura": {
+      "metodo": "GET",
+      "endpoint": "/api/locks/{id}/logs",
+      "descripcion": "Obtiene el historial de aperturas de una cerradura"
+    },
+    "alertas": {
+      "metodo": "GET",
+      "endpoint": "/api/alerts",
+      "descripcion": "Obtiene alertas de las cerraduras (timbre, alarmas, etc.)"
+    }
+  }
+}

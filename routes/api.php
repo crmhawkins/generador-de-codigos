@@ -19,6 +19,9 @@ Route::post('/bookings', [App\Http\Controllers\Api\BookingController::class, 'st
 Route::put('/bookings/{id}', [App\Http\Controllers\Api\BookingController::class, 'update']);
 Route::delete('/bookings/{id}', [App\Http\Controllers\Api\BookingController::class, 'destroy']);
 
+// Endpoint para crear códigos de reserva desde CRM
+Route::post('/reservas', [App\Http\Controllers\Api\ReservaController::class, 'store']);
+
 Route::middleware('api')->group(function () {
 
     // PIN Management Endpoints

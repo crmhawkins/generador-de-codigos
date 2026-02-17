@@ -23,8 +23,12 @@ Route::middleware('auth')->group(function () {
 
     // Building management
     Route::resource('buildings', BuildingController::class);
+    Route::post('/buildings/sync-from-crm', [BuildingController::class, 'syncFromCrm'])
+        ->name('buildings.sync');
 
     // Apartment management
+    Route::post('/apartments/sync-from-crm', [ApartmentController::class, 'syncFromCrm'])
+        ->name('apartments.sync');
     Route::resource('apartments', ApartmentController::class);
 
     // Lock management

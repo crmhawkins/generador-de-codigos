@@ -1,0 +1,148 @@
+{
+  "informacion_requerida_para_crear_reserva": {
+    "endpoint": "POST /api/bookings",
+    "headers": {
+      "Content-Type": "application/json",
+      "Accept": "application/json"
+    },
+    "campos_obligatorios": {
+      "guest_name": {
+        "tipo": "string",
+        "descripcion": "Nombre del huésped",
+        "ejemplo": "Paco",
+        "uso": "Se usa para crear el nombre del PIN en Tuya (máximo 20 caracteres)"
+      },
+      "building_name": {
+        "tipo": "string",
+        "descripcion": "Nombre del edificio",
+        "ejemplo": "Hawkins Suites",
+        "uso": "Se busca primero coincidencia exacta, luego búsqueda parcial si no encuentra",
+        "importante": "Debe coincidir con el nombre registrado en la base de datos de esta plataforma"
+      },
+      "apartment_name": {
+        "tipo": "string",
+        "descripcion": "Número o nombre del apartamento",
+        "ejemplo": "1A",
+        "uso": "Se busca coincidencia exacta con el campo 'number' del apartamento",
+        "importante": "Debe coincidir exactamente con el número registrado en la base de datos"
+      },
+      "check_in": {
+        "tipo": "date",
+        "formato": "Y-m-d",
+        "descripcion": "Fecha de check-in",
+        "ejemplo": "2026-02-08",
+        "uso": "Si no se envía early_check_in=true, se establece automáticamente a las 15:00:00",
+        "nota": "Puede incluir hora si se envía early_check_in=true"
+      },
+      "check_out": {
+        "tipo": "date",
+        "formato": "Y-m-d",
+        "descripcion": "Fecha de check-out",
+        "ejemplo": "2026-02-09",
+        "validacion": "Debe ser posterior a check_in",
+        "uso": "Si no se envía late_check_out=true, se establece automáticamente a las 11:00:00",
+        "nota": "Puede incluir hora si se envía late_check_out=true"
+      }
+    },
+    "campos_opcionales": {
+      "early_check_in": {
+        "tipo": "boolean",
+        "default": false,
+        "descripcion": "Si es true, usa la hora exacta proporcionada en check_in",
+        "ejemplo": true,
+        "uso": "Si es false, se establece automáticamente check_in a las 15:00:00"
+      },
+      "late_check_out": {
+        "tipo": "boolean",
+        "default": false,
+        "descripcion": "Si es true, usa la hora exacta proporcionada en check_out",
+        "ejemplo": true,
+        "uso": "Si es false, se establece automáticamente check_out a las 11:00:00"
+      }
+    },
+    "ejemplo_peticion_minima": {
+      "guest_name": "Paco",
+      "building_name": "Hawkins Suites",
+      "apartment_name": "1A",
+      "check_in": "2026-02-08",
+      "check_out": "2026-02-09"
+    },
+    "ejemplo_peticion_completa": {
+      "guest_name": "Paco",
+      "building_name": "Hawkins Suites",
+      "apartment_name": "1A",
+      "check_in": "2026-02-08 14:00:00",
+      "check_out": "2026-02-09 12:00:00",
+      "early_check_in": true,
+      "late_check_out": true
+    },
+    "respuesta_exitosa": {
+      "success": true,
+      "booking_id": 1,
+      "pin": "1234567",
+      "valid_from": "2026-02-08 15:00:00",
+      "valid_to": "2026-02-09 11:00:00",
+      "instructions": "Tu código de acceso es 1234567. Válido desde 08/02 15:00 hasta 09/02 11:00."
+    },
+    "informacion_importante": {
+      "pin": {
+        "descripcion": "El PIN se genera automáticamente (7 dígitos numéricos)",
+        "algoritmo": "mt_rand(0, 9999999) con padding a 7 dígitos",
+        "importante": "El PIN solo se devuelve UNA VEZ en la respuesta. La otra plataforma DEBE guardarlo para compartirlo con el huésped",
+        "no_se_puede_recuperar": "No hay endpoint para consultar el PIN después de la creación"
+      },
+      "horas_por_defecto": {
+        "check_in": "15:00:00 (si early_check_in=false o no se envía)",
+        "check_out": "11:00:00 (si late_check_out=false o no se envía)"
+      },
+      "resolucion_cerradura": {
+        "paso_1": "Busca el edificio por nombre (primero exacto, luego parcial)",
+        "paso_2": "Busca el apartamento por número (coincidencia exacta)",
+        "paso_3": "Obtiene la cerradura asociada al apartamento",
+        "error_si_no_encuentra": "Devuelve 404 - Lock not found for specified Building/Apartment"
+      },
+      "sincronizacion_tuya": {
+        "descripcion": "Automáticamente crea el PIN temporal en Tuya con las fechas especificadas",
+        "nombre_pin_tuya": "Reserva: {guest_name} (máximo 20 caracteres)",
+        "validez": "Desde check_in hasta check_out"
+      }
+    },
+    "errores_posibles": {
+      "404": {
+        "mensaje": "Lock not found for specified Building/Apartment",
+        "causa": "El building_name o apartment_name no coinciden con los registros",
+        "solucion": "Verificar que los nombres coincidan exactamente con los registrados en esta plataforma"
+      },
+      "422": {
+        "mensaje": "Error de validación",
+        "causas": [
+          "check_out debe ser posterior a check_in",
+          "Faltan campos obligatorios (guest_name, building_name, apartment_name, check_in, check_out)",
+          "Formato de fecha incorrecto"
+        ]
+      },
+      "500": {
+        "mensaje": "Failed to create booking",
+        "causa": "Error al comunicarse con Tuya API o al crear el PIN",
+        "solucion": "Revisar logs del servidor"
+      }
+    },
+    "resumen_minimo": {
+      "campos_absolutamente_necesarios": [
+        "guest_name",
+        "building_name",
+        "apartment_name",
+        "check_in",
+        "check_out"
+      ],
+      "total_campos": 5,
+      "campos_opcionales": 2,
+      "lo_que_genera_esta_plataforma": [
+        "PIN de 7 dígitos",
+        "booking_id",
+        "Sincronización con Tuya",
+        "Horas automáticas si no se especifican"
+      ]
+    }
+  }
+}

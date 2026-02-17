@@ -19,8 +19,19 @@ class TuyaApiService
     {
         $this->building = $building;
         $this->baseUrl = config('tuya.base_url');
-        $this->clientId = $building->tuya_client_id;
-        $this->clientSecret = $building->tuya_client_secret;
+        $this->clientId = trim((string) ($building->tuya_client_id ?? ''));
+        $this->clientSecret = (string) ($building->tuya_client_secret ?? '');
+
+        if ($this->clientId === '') {
+            throw new \InvalidArgumentException(
+                'El edificio "' . $building->name . '" no tiene Tuya Client ID. Edítalo en Edificios y guarda el Client ID.'
+            );
+        }
+        if ($this->clientSecret === '') {
+            throw new \InvalidArgumentException(
+                'El edificio "' . $building->name . '" no tiene Tuya Client Secret. Edítalo en Edificios y guarda el Secret.'
+            );
+        }
 
         $this->client = new Client([
             'base_uri' => $this->baseUrl,
@@ -42,8 +53,9 @@ class TuyaApiService
         // Reduced cache time to 3600s (1h) to be safer than 7000s (almost 2h)
         return Cache::remember($cacheKey, now()->addSeconds(3600), function () {
             $timestamp = (string) (time() * 1000);
-            // Try complex signature for token too (v2.0 requirement for new projects)
-            $sign = $this->generateSign('GET', '/v1.0/token?grant_type=1', [], $timestamp);
+            // Firma unificada (misma que el resto de la API): Method + Content-SHA256 + Headers + Url
+            $pathWithQuery = '/v1.0/token?grant_type=1';
+            $sign = $this->generateSign('GET', $pathWithQuery, [], $timestamp, '');
 
             $response = $this->client->get('/v1.0/token', [
                 'query' => ['grant_type' => 1],
@@ -55,14 +67,35 @@ class TuyaApiService
                 ],
             ]);
 
-            $data = json_decode($response->getBody(), true);
+            $body = (string) $response->getBody();
+            $data = json_decode($body, true) ?: [];
 
             if (!$data['success'] ?? false) {
-                throw new \Exception('Failed to get Tuya access token: ' . ($data['msg'] ?? 'Unknown error'));
+                $code = $data['code'] ?? null;
+                $msg = $data['msg'] ?? $data['message'] ?? 'Unknown error';
+                Log::warning('Tuya token error', [
+                    'code' => $code,
+                    'msg' => $msg,
+                    'body' => $body,
+                    'client_id_length' => strlen($this->clientId),
+                ]);
+                throw new \Exception('Failed to get Tuya access token: ' . $msg . ($code !== null ? ' (code: ' . $code . ')' : ''));
             }
 
             return $data['result']['access_token'];
         });
+    }
+
+    /**
+     * Firma cuando el body se envía como string exacto (POST crear código).
+     * Así el Content-SHA256 es el hash del mismo bytes que recibe Tuya.
+     */
+    private function generateSignWithBodyString(string $method, string $path, string $bodyString, string $timestamp, string $accessToken): string
+    {
+        $contentHash = hash('sha256', $bodyString);
+        $stringToSign = implode("\n", [strtoupper($method), $contentHash, '', $path]);
+        $str = $this->clientId . $accessToken . $timestamp . $stringToSign;
+        return strtoupper(hash_hmac('sha256', $str, $this->clientSecret));
     }
 
     /**
@@ -71,25 +104,9 @@ class TuyaApiService
     private function generateSign(string $method, string $path, array $body = [], string $timestamp = null, string $accessToken = ''): string
     {
         $timestamp = $timestamp ?? (string) (time() * 1000);
-
-        // 1. Content-SHA256
         $contentHash = hash('sha256', empty($body) ? '' : json_encode($body, JSON_UNESCAPED_UNICODE));
-
-        // 2. StringToSign
-        // Method + \n + Content-SHA256 + \n + Headers + \n + Url
-        // We only use standard headers no custom ones to simplify
-        $stringToSign = implode("\n", [
-            strtoupper($method),
-            $contentHash,
-            '', // Headers are empty for now
-            $path
-        ]);
-
-        // 3. Final String
-        // client_id + access_token + t + nonce + stringToSign
-        // Nonce is optional/empty
+        $stringToSign = implode("\n", [strtoupper($method), $contentHash, '', $path]);
         $str = $this->clientId . $accessToken . $timestamp . $stringToSign;
-
         return strtoupper(hash_hmac('sha256', $str, $this->clientSecret));
     }
 
@@ -148,6 +165,13 @@ class TuyaApiService
 
         $accessSecret = $this->clientSecret;
 
+        Log::debug('Encriptación PIN - Inicio', [
+            'password_length' => strlen($password),
+            'ticket_key_length' => strlen($ticketKey),
+            'ticket_bytes_length' => strlen($ticketBytes),
+            'secret_length' => strlen($accessSecret),
+        ]);
+
         // Determine AES mode for decrypting ticket key based on secret length
         $paramLen = strlen($accessSecret);
         if ($paramLen === 16) {
@@ -170,8 +194,17 @@ class TuyaApiService
         );
 
         if ($derived === false) {
-            throw new \Exception('Failed to decrypt ticket key');
+            $error = openssl_error_string();
+            Log::error('Error al desencriptar ticket', [
+                'openssl_error' => $error,
+                'algo' => $algo,
+            ]);
+            throw new \Exception('Failed to decrypt ticket key: ' . $error);
         }
+
+        Log::debug('Ticket desencriptado correctamente', [
+            'derived_length' => strlen($derived),
+        ]);
 
         // Step 2: Take first 16 bytes for the PIN encryption key
         $key16 = substr($derived, 0, 16);
@@ -185,7 +218,23 @@ class TuyaApiService
             OPENSSL_RAW_DATA
         );
 
-        return strtoupper(bin2hex($encrypted));
+        if ($encrypted === false) {
+            $error = openssl_error_string();
+            Log::error('Error al encriptar PIN', [
+                'openssl_error' => $error,
+                'key16_length' => strlen($key16),
+            ]);
+            throw new \Exception('Failed to encrypt PIN: ' . $error);
+        }
+
+        $result = strtoupper(bin2hex($encrypted));
+        
+        Log::debug('PIN encriptado exitosamente', [
+            'encrypted_length' => strlen($encrypted),
+            'result_length' => strlen($result),
+        ]);
+
+        return $result;
     }
 
     /**
@@ -202,19 +251,38 @@ class TuyaApiService
         // Prepare request
         $accessToken = $this->getAccessToken();
         $timestamp = (string) (time() * 1000);
-        $path = "/v1.0/devices/{$deviceId}/door-lock/temp-password";  // Changed to v1.0
+        $path = "/v1.0/devices/{$deviceId}/door-lock/temp-password";  // v1.0 is correct
 
+        // IMPORTANTE: Mantener el orden EXACTO del script Python que funciona
+        // y NO poner espacios después de : y , en el JSON
         $body = [
             'name' => $name,
             'password' => $encryptedPin,
-            'effective_time' => $effectiveTime,
-            'invalid_time' => $invalidTime,
             'password_type' => 'ticket',
             'ticket_id' => $ticket['ticket_id'],
+            'effective_time' => $effectiveTime,
+            'invalid_time' => $invalidTime,
         ];
 
-        // Send request
-        $sign = $this->generateSign('POST', $path, $body, $timestamp, $accessToken);
+        // Generar JSON SIN ESPACIOS (como Python: separators=(",", ":"))
+        // Esto es CRÍTICO para que el Content-SHA256 coincida con lo que espera Tuya
+        $bodyJson = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        // Eliminar espacios después de : y ,
+        $bodyJson = str_replace([': ', ', '], [':', ','], $bodyJson);
+        $sign = $this->generateSignWithBodyString('POST', $path, $bodyJson, $timestamp, $accessToken);
+
+        Log::info('Tuya createTempPassword REQUEST', [
+            'device_id' => $deviceId,
+            'path' => $path,
+            'pin_original' => $pin,
+            'pin_encrypted_length' => strlen($encryptedPin),
+            'name' => $name,
+            'effective_time' => $effectiveTime,
+            'invalid_time' => $invalidTime,
+            'ticket_id' => $ticket['ticket_id'],
+            'body_json_length' => strlen($bodyJson),
+            'body_json' => $bodyJson, // Para comparar con Python
+        ]);
 
         $response = $this->client->post($path, [
             'headers' => [
@@ -223,18 +291,85 @@ class TuyaApiService
                 'sign' => $sign,
                 't' => $timestamp,
                 'sign_method' => 'HMAC-SHA256',
-                // Content-Type is added by Guzzle when using 'json'
+                'Content-Type' => 'application/json',
             ],
-            'json' => $body,
+            'body' => $bodyJson,
         ]);
 
-        $data = json_decode($response->getBody(), true);
+        $responseBody = (string) $response->getBody();
+        $data = json_decode($responseBody, true);
 
         if (!$data['success'] ?? false) {
-            throw new \Exception('Failed to create temp password: ' . ($data['msg'] ?? 'Unknown error'));
+            $errorMsg = $data['msg'] ?? 'Unknown error';
+            $errorCode = $data['code'] ?? null;
+            
+            Log::error('Tuya createTempPassword failed', [
+                'device_id' => $deviceId,
+                'name' => $name,
+                'pin' => $pin,
+                'effective_time' => $effectiveTime,
+                'invalid_time' => $invalidTime,
+                'error_msg' => $errorMsg,
+                'error_code' => $errorCode,
+                'full_response' => $responseBody,
+            ]);
+            
+            throw new \Exception('Failed to create temp password: ' . $errorMsg . ($errorCode ? ' (code: ' . $errorCode . ')' : ''));
         }
 
         return $data['result']; // ['id' => password_id]
+    }
+
+    /**
+     * Create temp password using direct method (without ticket encryption)
+     * Used for older lock models or simpler implementations
+     */
+    private function createTempPasswordDirect(string $deviceId, string $pin, int $effectiveTime, int $invalidTime, string $name): array
+    {
+        $accessToken = $this->getAccessToken();
+        $timestamp = (string) (time() * 1000);
+        $path = "/v1.0/devices/{$deviceId}/door-lock/temp-password";
+
+        $body = [
+            'name' => $name,
+            'password' => $pin,  // PIN sin cifrar
+            'effective_time' => $effectiveTime,
+            'invalid_time' => $invalidTime,
+        ];
+
+        $bodyJson = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $sign = $this->generateSignWithBodyString('POST', $path, $bodyJson, $timestamp, $accessToken);
+
+        Log::info('Tuya createTempPassword DIRECT (sin ticket)', [
+            'device_id' => $deviceId,
+            'name' => $name,
+            'pin' => $pin,
+        ]);
+
+        $response = $this->client->post($path, [
+            'headers' => [
+                'client_id' => $this->clientId,
+                'access_token' => $accessToken,
+                'sign' => $sign,
+                't' => $timestamp,
+                'sign_method' => 'HMAC-SHA256',
+                'Content-Type' => 'application/json',
+            ],
+            'body' => $bodyJson,
+        ]);
+
+        $responseBody = (string) $response->getBody();
+        $data = json_decode($responseBody, true);
+
+        if (!$data['success'] ?? false) {
+            $errorMsg = $data['msg'] ?? 'Unknown error';
+            $errorCode = $data['code'] ?? null;
+            
+            throw new \Exception('Direct method failed: ' . $errorMsg . ($errorCode ? ' (code: ' . $errorCode . ')' : ''));
+        }
+
+        Log::info('Código creado exitosamente con método directo');
+        return $data['result'];
     }
 
     /**

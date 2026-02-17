@@ -1,0 +1,7 @@
+# Ignorar todos los archivos de backup
+*.sql
+*.sql.gz
+*.dump
+
+# Pero mantener la carpeta en el repositorio
+!.gitignore

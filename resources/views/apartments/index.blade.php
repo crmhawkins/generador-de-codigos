@@ -6,9 +6,17 @@
     <div class="space-y-6">
         <div class="flex justify-between items-center">
             <h2 class="text-2xl font-bold text-gray-900">Apartamentos</h2>
-            <a href="{{ route('apartments.create') }}" class="btn-primary">
-                + Nuevo Apartamento
-            </a>
+            <div class="flex items-center space-x-2">
+                <form action="{{ route('apartments.sync') }}" method="POST">
+                    @csrf
+                    <button type="submit" class="btn-secondary">
+                        Sincronizar con CRM
+                    </button>
+                </form>
+                <a href="{{ route('apartments.create') }}" class="btn-primary">
+                    + Nuevo Apartamento
+                </a>
+            </div>
         </div>
 
         <div class="bg-white rounded-lg shadow overflow-hidden">
@@ -23,11 +31,11 @@
                 <tbody class="bg-white divide-y divide-gray-200">
                     @forelse($apartments ?? [] as $apartment)
                         <tr>
-                            <td class="px-6 py-4 whitespace-nowrap font-medium">{{ $apartment->name }}</td>
+                            <td class="px-6 py-4 whitespace-nowrap font-medium">{{ $apartment->number }}</td>
                             <td class="px-6 py-4">{{ $apartment->building->name ?? 'N/A' }}</td>
                             <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
-                                {{-- <a href="{{ route('apartments.edit', $apartment) }}"
-                                    class="text-blue-600 hover:text-blue-900">Editar</a> --}}
+                                <a href="{{ route('apartments.edit', $apartment) }}"
+                                    class="text-blue-600 hover:text-blue-900">Editar</a>
                             </td>
                         </tr>
                     @empty

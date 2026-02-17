@@ -17,5 +17,10 @@ class DatabaseSeeder extends Seeder
                 'password' => bcrypt(env('ADMIN_PASSWORD', 'admin123')),
             ]
         );
+
+        // Cargar datos de producción (edificios, apartamentos, cerraduras)
+        $this->call([
+            ProductionDataSeeder::class,
+        ]);
     }
 }

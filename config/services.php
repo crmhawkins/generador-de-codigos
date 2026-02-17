@@ -29,4 +29,19 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | CRM / Plataforma de reservas externa
+    |--------------------------------------------------------------------------
+    |
+    | Aquí configuramos la URL base y (opcionalmente) el token de acceso
+    | para realizar la sincronización de edificios desde TuyaLaravel.
+    |
+    */
+
+    'crm' => [
+        'base_url' => env('CRM_BASE_URL'), // ej: https://mi-crm.com
+        'token' => env('CRM_API_TOKEN'),   // si usas autenticación, opcional
+    ],
+
 ];

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Lock;
 use App\Models\Apartment;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 class LockController extends Controller
 {
@@ -120,45 +121,104 @@ class LockController extends Controller
     public function codes(Lock $lock)
     {
         try {
-            $tuya = $this->getTuyaService($lock);
-            $data = $tuya->getTempPasswords($lock->device_id);
-            $apiCodes = $data['list'] ?? [];
+            // Get local codes first
+            $localCodes = \App\Models\LockCode::where('lock_id', $lock->id)->get();
+            
+            try {
+                $tuya = $this->getTuyaService($lock);
+                $data = $tuya->getTempPasswords($lock->device_id);
+                $apiCodes = $data['list'] ?? [];
+            } catch (\Throwable $e) {
+                Log::warning('No se pudo obtener códigos desde Tuya, mostrando solo códigos locales', [
+                    'lock_id' => $lock->id,
+                    'error' => $e->getMessage(),
+                ]);
+                $apiCodes = [];
+            }
 
-            // Get local codes to match PINs
-            $localCodes = \App\Models\LockCode::where('lock_id', $lock->id)->get()->keyBy('tuya_password_id');
+            // Index local codes by tuya_password_id for quick lookup
+            $localCodesIndexed = $localCodes->keyBy(function ($c) {
+                return (string) $c->tuya_password_id;
+            });
 
             // Merge API data with local PINs
-            $codes = collect($apiCodes)->map(function ($code) use ($localCodes) {
-                // If API returns ID as int, convert to string for key match
-                $id = (string) ($code['id'] ?? '');
-                $local = $localCodes->get($id);
-                $code['pin_visible'] = $local ? $local->pin : '******';
+            $codes = collect($apiCodes)->map(function ($code) use ($localCodesIndexed) {
+                $id = (string) ($code['id'] ?? $code['password_id'] ?? '');
+                $local = $localCodesIndexed->get($id);
+                $code['pin_visible'] = $local ? (string) $local->pin : '******';
                 return $code;
             });
 
+            // Add local codes that are not in Tuya response (fallback para códigos recién creados)
+            foreach ($localCodes as $local) {
+                $localId = (string) $local->tuya_password_id;
+                // Si el código local no está en la respuesta de Tuya, añadirlo
+                if (!$codes->contains(function ($code) use ($localId) {
+                    $id = (string) ($code['id'] ?? $code['password_id'] ?? '');
+                    return $id === $localId;
+                })) {
+                    // Crear un código "mock" con los datos locales
+                    $codes->push([
+                        'id' => $local->tuya_password_id,
+                        'password_id' => $local->tuya_password_id,
+                        'name' => $local->name,
+                        'effective_time' => strtotime($local->start_date),
+                        'invalid_time' => strtotime($local->end_date),
+                        'pin_visible' => (string) $local->pin,
+                        'from_local' => true, // Marca para identificar códigos solo locales
+                    ]);
+                }
+            }
+
             return view('locks.codes', compact('lock', 'codes'));
         } catch (\Throwable $e) {
-            return back()->with('error', 'Error al obtener códigos: ' . $e->getMessage());
+            $building = $lock->apartment ? $lock->apartment->building : $lock->building;
+            $buildingName = $building ? $building->name : 'desconocido';
+            $buildingId = $building ? $building->id : null;
+            $msg = 'Error al obtener códigos: ' . $e->getMessage();
+            $msg .= ' (Edificio: ' . $buildingName . ($buildingId ? ' #' . $buildingId : '') . ')';
+            return back()->with('error', $msg);
         }
     }
 
     public function storeCode(Request $request, Lock $lock)
     {
+        // Determinar si es apartamento (7 dígitos) o edificio (6 dígitos)
+        $isBuilding = !$lock->apartment_id; // Si no tiene apartment_id, es edificio
+        $pinDigits = $isBuilding ? 6 : 7;
+        
         $validated = $request->validate([
             'name' => 'required|string|max:50',
-            'password' => 'required|numeric|digits:7', // Strict 7 digits as requested
+            'password' => 'required|numeric|digits:' . $pinDigits,
             'start_date' => 'required|date',
             'end_date' => 'required|date|after:start_date',
         ]);
 
         try {
             $tuya = $this->getTuyaService($lock);
-            $effectiveTime = strtotime($validated['start_date']);
-            $invalidTime = strtotime($validated['end_date']);
 
             // Fix: Re-parse to ensure 15:00 / 11:00 times are set even if input is just date
             $startDate = \Carbon\Carbon::parse($validated['start_date'])->setTime(15, 0, 0);
             $endDate = \Carbon\Carbon::parse($validated['end_date'])->setTime(11, 0, 0);
+
+            // Ajustar fecha de inicio si es en el pasado
+            if ($startDate->isBefore(now())) {
+                Log::warning('Fecha de inicio en el pasado, ajustando a ahora', [
+                    'start_date_original' => $startDate->toDateTimeString(),
+                    'ahora' => now()->toDateTimeString(),
+                ]);
+                $startDate = now();
+            }
+
+            // Si la fecha de fin es anterior a la de inicio, ajustarla
+            if ($endDate->isBefore($startDate)) {
+                Log::warning('Fecha de fin anterior a fecha de inicio, ajustando', [
+                    'start_date' => $startDate->toDateTimeString(),
+                    'end_date_original' => $endDate->toDateTimeString(),
+                ]);
+                $endDate = $startDate->copy()->addDay()->setTime(11, 0, 0);
+            }
+
             $effectiveTime = $startDate->timestamp;
             $invalidTime = $endDate->timestamp;
 
@@ -171,6 +231,17 @@ class LockController extends Controller
                 return back()->with('error', 'Error: Ya existe un código para esta fecha de entrada (' . $startDate->toDateString() . ').');
             }
 
+            Log::info('Creando código temporal en Tuya', [
+                'lock_id' => $lock->id,
+                'device_id' => $lock->device_id,
+                'name' => $validated['name'],
+                'pin' => $validated['password'],
+                'effective_time' => $effectiveTime,
+                'invalid_time' => $invalidTime,
+                'start_date' => $startDate->toDateTimeString(),
+                'end_date' => $endDate->toDateTimeString(),
+            ]);
+
             $result = $tuya->createTempPassword(
                 $lock->device_id,
                 $validated['password'],
@@ -178,6 +249,11 @@ class LockController extends Controller
                 $invalidTime,
                 $validated['name']
             );
+
+            Log::info('Código creado exitosamente en Tuya', [
+                'tuya_password_id' => $result['id'] ?? null,
+                'result' => $result,
+            ]);
 
             // Save locally to keep the PIN visible
             \App\Models\LockCode::create([
@@ -192,6 +268,12 @@ class LockController extends Controller
             return redirect()->route('locks.codes', $lock)
                 ->with('success', 'Código creado correctamente');
         } catch (\Exception $e) {
+            Log::error('Error al crear código desde formulario manual', [
+                'lock_id' => $lock->id,
+                'device_id' => $lock->device_id,
+                'error' => $e->getMessage(),
+                'validated' => $validated,
+            ]);
             return back()->with('error', 'Error al crear código: ' . $e->getMessage());
         }
     }

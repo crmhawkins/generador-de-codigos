@@ -11,6 +11,7 @@ class Apartment extends Model
     protected $fillable = [
         'building_id',
         'number',
+        'channex_id',
         'floor',
         'active',
     ];

@@ -55,10 +55,26 @@
                                                 class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm">
                                         </div>
                                         <div>
-                                            <label for="password" class="block text-sm font-medium text-gray-700">Código (7 dígitos)</label>
+                                            @php
+                                                $isBuilding = !$lock->apartment_id;
+                                                $digits = $isBuilding ? 6 : 7;
+                                                $min = $isBuilding ? 100000 : 1000000;
+                                                $max = $isBuilding ? 999999 : 9999999;
+                                                $placeholder = $isBuilding ? '123456' : '1234567';
+                                            @endphp
+                                            <label for="password" class="block text-sm font-medium text-gray-700">
+                                                Código ({{ $digits }} dígitos)
+                                                @if($isBuilding)
+                                                    <span class="text-xs text-gray-500">(Puerta Principal)</span>
+                                                @else
+                                                    <span class="text-xs text-gray-500">(Apartamento)</span>
+                                                @endif
+                                            </label>
                                             <div class="flex space-x-2">
-                                                <input type="number" name="password" id="password" required min="1000000" max="9999999"
-                                                    placeholder="Ej: 1234567"
+                                                <input type="number" name="password" id="password" required 
+                                                    min="{{ $min }}" max="{{ $max }}"
+                                                    placeholder="Ej: {{ $placeholder }}"
+                                                    data-digits="{{ $digits }}"
                                                     class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm">
                                                 <button type="button" onclick="generateRandomPin()" class="text-xs text-blue-600 hover:text-blue-800">Generar</button>
                                             </div>
@@ -226,8 +242,12 @@
         }
 
         function generateRandomPin() {
-            const pin = Math.floor(1000000 + Math.random() * 9000000);
-            document.getElementById('password').value = pin;
+            const input = document.getElementById('password');
+            const digits = parseInt(input.dataset.digits);
+            const min = digits === 6 ? 100000 : 1000000;
+            const max = digits === 6 ? 999999 : 9999999;
+            const pin = Math.floor(min + Math.random() * (max - min + 1));
+            input.value = pin;
         }
 
         // Close on Escape key
